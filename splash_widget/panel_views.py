@@ -18,6 +18,7 @@ import objc
 from AppKit import (
     NSBezierPath,
     NSColor,
+    NSMakePoint,
     NSMakeRect,
     NSTextField,
     NSView,
