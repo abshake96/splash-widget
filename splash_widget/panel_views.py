@@ -164,13 +164,58 @@ def _add_text(view, text, x, y, w, size=12.0, bold=False, color=None,
     return label
 
 
+def _text_size(text, font):
+    """Rendered size of a string in a font (no field insets involved)."""
+    from AppKit import NSFontAttributeName, NSAttributedString
+
+    a = NSAttributedString.alloc().initWithString_attributes_(
+        text, {NSFontAttributeName: font}
+    )
+    return a.size()
+
+
+class LabelView(NSView):
+    """Inset-free single-line label drawn directly in drawRect_.
+
+    NSTextField cells add ~2pt insets per side and truncate at the frame
+    edge, which kept clipping 'tk/s', numbers and '(avg ...)' even when
+    measured widths fit. Drawing the string ourselves gives exact control.
+    The view is NOT flipped (parent is), so y-up drawing applies.
+    """
+
+    def initWithText_font_color_right_(self, text, font, color, right):
+        self = objc.super(LabelView, self).init()
+        if self is not None:
+            self._text = text
+            self._font = font
+            self._color = color
+            self._right = bool(right)
+        return self
+
+    def drawRect_(self, _rect):
+        from AppKit import NSFontAttributeName, NSForegroundColorAttributeName, NSAttributedString
+
+        b = self.bounds()
+        size = _text_size(self._text, self._font)
+        x = b.size.width - size.width if self._right else 0.0
+        # Vertically center the line box: baseline = h/2 - (asc+desc)/2.
+        asc, desc = self._font.ascender(), self._font.descender()
+        baseline = b.size.height / 2.0 - (asc + desc) / 2.0
+        astr = NSAttributedString.alloc().initWithString_attributes_(
+            self._text,
+            {NSFontAttributeName: self._font,
+             NSForegroundColorAttributeName: self._color},
+        )
+        astr.drawAtPoint_(NSMakePoint(x, baseline))
+
+
 def build_panel(view, rates: Rates, tracker: RateTracker, status_extra: str) -> None:
     """(Re)build the panel content. Call each time the panel opens.
 
     The view is flipped, so y is measured from the top and rows advance
     downward.
     """
-    from AppKit import NSTextAlignmentCenter, NSTextAlignmentRight
+    from AppKit import NSTextAlignmentCenter
 
     for sub in list(view.subviews()):
         sub.removeFromSuperview()
@@ -187,45 +232,48 @@ def build_panel(view, rates: Rates, tracker: RateTracker, status_extra: str) -> 
                   color=NSColor.secondaryLabelColor(), align=NSTextAlignmentCenter)
         y += ROW_H
 
-    # Fixed value columns (right to left) so numbers, units and averages
-    # line up vertically across rows regardless of digit count.
-    # Widths measured: 'Decode' bold12 = 45.7pt (+ field insets ~4),
-    # '12.3k' mono11 = 27.7, 'tk/s' = 19.3, '(avg 12.3k)' = 57.9.
-    avg_w = 64.0
-    unit_w = 22.0
-    num_w = 34.0
+    # Value columns sized from MEASURED worst-case strings (no guessed
+    # insets): numbers right-align to the unit column, unit and avg sit at
+    # fixed x so everything lines up vertically across rows.
+    from AppKit import NSFont
+
+    from .glyph import mono_font
+
+    name_font = NSFont.boldSystemFontOfSize_(12.0)
+    val_font = mono_font(11.0)
+    num_w = max(
+        _text_size(s, val_font).width for s in ("12.3k", "1,618", "–", "0")
+    ) + 4.0
+    unit_w = _text_size("tk/s", val_font).width + 4.0
+    avg_w = _text_size("(avg 12.3k)", val_font).width + 4.0
     x_avg = WIDTH - PAD - avg_w
     x_unit = x_avg - 6.0 - unit_w
     x_num = x_unit - 5.0 - num_w
+    x_name = PAD + 16.0
+    name_w = x_num - x_name - 4.0
 
     def metric_row(dot_color, name, live, avg):
         nonlocal y
-        # Inside a flipped view, NSTextFieldCell draws glyphs TOP-aligned:
-        # cap-center sits at ascender - capHeight/2 ~= 7.4pt below the frame
-        # top (12pt bold system font). Center the dot on that. (Without a
-        # flipped parent the cell is BOTTOM-aligned — measured offscreen —
-        # which is why an earlier guess of 15pt was wrong.)
-        from AppKit import NSFont
-
-        font = NSFont.boldSystemFontOfSize_(12.0)
-        cap_center = font.ascender() - font.capHeight() / 2.0
         dot_size = 9.0
         dot = DotView.alloc().initWithColor_(dot_color)
-        dot.setFrame_(NSMakeRect(PAD + 1, y + cap_center - dot_size / 2.0,
+        dot.setFrame_(NSMakeRect(PAD + 1, y + (ROW_H - dot_size) / 2.0,
                                  dot_size, dot_size))
         view.addSubview_(dot)
-        _add_text(view, name, PAD + 16, y, x_num - PAD - 20, size=12.0, bold=True)
-        # Number: right-aligned mono so it ends at the unit column's edge.
-        _add_text(view, format_tps(live), x_num, y, num_w, size=11.0,
-                  align=NSTextAlignmentRight, mono=True)
-        # Unit at a fixed x: "tk/s" lines up across rows.
-        _add_text(view, "tk/s", x_unit, y, unit_w, size=11.0,
-                  color=NSColor.secondaryLabelColor())
+
+        def label(text, x, w, font, color, right=False):
+            lv = LabelView.alloc().initWithText_font_color_right_(
+                text, font, color, right
+            )
+            lv.setFrame_(NSMakeRect(x, y, w, ROW_H))
+            view.addSubview_(lv)
+
+        label(name, x_name, name_w, name_font, NSColor.labelColor())
+        label(format_tps(live), x_num, num_w, val_font,
+              NSColor.labelColor(), right=True)
+        label("tk/s", x_unit, unit_w, val_font,
+              NSColor.secondaryLabelColor())
         avg_text = f"(avg {format_tps(avg)})" if avg else ""
-        # Avg left-aligned at a fixed x: "(avg " prefix constant, so the
-        # numbers start in the same column.
-        _add_text(view, avg_text, x_avg, y, avg_w, size=11.0,
-                  color=NSColor.secondaryLabelColor(), mono=True)
+        label(avg_text, x_avg, avg_w, val_font, NSColor.secondaryLabelColor())
         y += ROW_H
 
     metric_row(NSColor.systemBlueColor(), "Prefill", rates.prefill_live, rates.prefill_avg)
