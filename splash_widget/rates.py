@@ -25,12 +25,6 @@ def _windowed_rate(d_tokens: float, d_ms: float) -> Optional[float]:
 class Rates:
     prefill_live: Optional[float] = None   # windowed tok/s, None = unknown
     decode_live: Optional[float] = None
-    prefill_avg: Optional[float] = None    # lifetime gauge from server
-    decode_avg: Optional[float] = None
-
-    @property
-    def known(self) -> bool:
-        return self.prefill_live is not None or self.decode_live is not None
 
 
 class RateTracker:
@@ -53,9 +47,6 @@ class RateTracker:
         if m is None:
             self._roll()
             return self.last
-
-        prefill_avg = m.prefill_tokens_per_second
-        decode_avg = m.decode_tokens_per_second
 
         cur: Optional[tuple[float, float, float, float]] = None
         if (
@@ -90,12 +81,17 @@ class RateTracker:
         if decode_live is None and m.current_decode_batch.valid:
             decode_live = m.current_decode_batch.tokens_per_second
 
+        # A completed phase is idle even if the server left a stale valid
+        # current-batch gauge behind.  Never display that stale nonzero rate.
+        if status.prefill_active is False:
+            prefill_live = 0.0
+        if status.decode_active is False:
+            decode_live = 0.0
+
         self._prev = cur
         self.last = Rates(
             prefill_live=prefill_live,
             decode_live=decode_live,
-            prefill_avg=prefill_avg,
-            decode_avg=decode_avg,
         )
         # oMLX lesson: roll 0 (not None) for unknown ticks so sparkline
         # timelines stay contiguous; unknown-vs-idle is distinguished by

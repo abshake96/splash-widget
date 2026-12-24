@@ -1,8 +1,8 @@
-"""PyObjC/AppKit views for the stats panel, oMLX-style.
+"""PyObjC/AppKit views for the multi-provider stats panel.
 
 Pure view layer: a translucent rounded panel (PanelView), dot+label metric
-rows and two rolling sparkline graphs built from the 60-sample ring buffers.
-The window/tween/anchor lifecycle lives in ``panel.py`` (StatsPanel).
+rows and independent sparklines. The window/tween/anchor lifecycle lives in
+``panel.py`` (StatsPanel).
 
 PyObjC notes learned the hard way:
 - Every argument-taking method on an NSView subclass becomes an ObjC selector,
@@ -24,15 +24,15 @@ from AppKit import (
     NSView,
 )
 
-from .glyph import format_tps
-from .rates import Rates, RateTracker
+from .glyph import format_tps_unit, mono_font, provider_nscolor
+from .providers import PROVIDER_LABELS, PROVIDER_ORDER, ProviderSnapshot
 
 ROW_H = 22.0
 LABEL_H = 16.0
-GRAPH_H = 40.0
 PAD = 14.0
-WIDTH = 260.0
-HEIGHT = 236.0  # fits: header + 2 metric rows + 2 graph sections + padding
+PROVIDER_PANEL_WIDTH = 380.0
+PROVIDER_PANEL_HEIGHT = 224.0
+PROVIDER_GAP = 8.0
 
 
 class SparklineView(NSView):
@@ -144,8 +144,6 @@ class PanelView(NSView):
 def _add_text(view, text, x, y, w, size=12.0, bold=False, color=None,
               align=None, mono=False):
     """Left- (default) or right-aligned label field at (x, y, w, ROW_H)."""
-    from .glyph import mono_font
-
     if mono:
         font = mono_font(size)
     else:
@@ -165,22 +163,12 @@ def _add_text(view, text, x, y, w, size=12.0, bold=False, color=None,
     return label
 
 
-def _text_size(text, font):
-    """Rendered size of a string in a font (no field insets involved)."""
-    from AppKit import NSFontAttributeName, NSAttributedString
-
-    a = NSAttributedString.alloc().initWithString_attributes_(
-        text, {NSFontAttributeName: font}
-    )
-    return a.size()
-
-
 class LabelView(NSView):
     """Inset-free single-line label drawn directly in drawRect_.
 
     NSTextField cells add ~2pt insets per side and truncate at the frame
-    edge, which kept clipping 'tk/s', numbers and '(avg ...)' even when
-    measured widths fit. Drawing the string ourselves gives exact control.
+    edge, which kept clipping numbers and units even when measured widths
+    fit. Drawing the string ourselves gives exact control.
     The view is NOT flipped (parent is), so y-up drawing applies.
     """
 
@@ -210,93 +198,122 @@ class LabelView(NSView):
         astr.drawAtPoint_(NSMakePoint(x, baseline))
 
 
-def build_panel(view, rates: Rates, tracker: RateTracker, status_extra: str) -> None:
-    """(Re)build the panel content. Call each time the panel opens.
+def _text_size(text, font):
+    """Rendered size of a string in a font (no field insets involved)."""
+    from AppKit import NSFontAttributeName, NSAttributedString
 
-    The view is flipped, so y is measured from the top and rows advance
-    downward.
+    a = NSAttributedString.alloc().initWithString_attributes_(
+        text, {NSFontAttributeName: font}
+    )
+    return a.size()
+
+
+def _provider_status_text(state) -> str:
+    if state.error == "insecure_transport":
+        return "HTTPS required"
+    if state.error == "unsupported_schema":
+        return "schema error"
+    if state.auth_required:
+        return "auth required"
+    if not state.online:
+        return "offline"
+    if state.busy is True:
+        return "online · busy"
+    if state.busy is False:
+        return "online · idle"
+    return "online · busy ?"
+
+
+def build_provider_panel(view, states, trackers) -> None:
+    """Build three compact provider columns with independent histories.
+
+    Direct LabelView drawing avoids NSTextField insets/truncation; per-column
+    status is used instead of a long, truncation-prone global status line.
     """
-    from AppKit import NSTextAlignmentCenter
+    from AppKit import NSFont
 
     for sub in list(view.subviews()):
         sub.removeFromSuperview()
 
-    y = PAD
+    # Global header.
+    _add_text(
+        view, "PROVIDERS", PAD, PAD, PROVIDER_PANEL_WIDTH - 2 * PAD,
+        size=11.0, bold=True, color=NSColor.labelColor(),
+    )
+    header_y = PAD + ROW_H + 4
+    status_y = header_y + LABEL_H + 2
+    row_p_y = status_y + LABEL_H + 4
+    row_t_y = row_p_y + ROW_H
+    graph_p_label_y = row_t_y + ROW_H
+    graph_p_y = graph_p_label_y + LABEL_H + 2
+    graph_t_label_y = graph_p_y + 24.0 + 4
+    graph_t_y = graph_t_label_y + LABEL_H + 2
 
-    # Centered blue header (oMLX "LIVE ACTIVITY" style).
-    _add_text(view, "SPLASH", PAD, y, WIDTH - 2 * PAD, size=11.0, bold=True,
-              color=NSColor.systemBlueColor(), align=NSTextAlignmentCenter)
-    y += ROW_H + 4
+    col_w = (
+        PROVIDER_PANEL_WIDTH - 2 * PAD - 2 * PROVIDER_GAP
+    ) / 3.0
+    name_font = NSFont.boldSystemFontOfSize_(11.0)
+    status_font = mono_font(9.0)
+    row_font = mono_font(10.0, bold=True)
+    value_font = mono_font(10.0)
 
-    if status_extra:
-        _add_text(view, status_extra, PAD, y, WIDTH - 2 * PAD, size=11.0,
-                  color=NSColor.secondaryLabelColor(), align=NSTextAlignmentCenter)
-        y += ROW_H
-
-    # Value columns sized from MEASURED worst-case strings (no guessed
-    # insets): numbers right-align to the unit column, unit and avg sit at
-    # fixed x so everything lines up vertically across rows.
-    from AppKit import NSFont
-
-    from .glyph import mono_font
-
-    name_font = NSFont.boldSystemFontOfSize_(12.0)
-    val_font = mono_font(11.0)
-    num_w = max(
-        _text_size(s, val_font).width for s in ("12.3k", "1,618", "–", "0")
-    ) + 4.0
-    unit_w = _text_size("tk/s", val_font).width + 4.0
-    avg_w = _text_size("(avg 12.3k)", val_font).width + 4.0
-    x_avg = WIDTH - PAD - avg_w
-    x_unit = x_avg - 6.0 - unit_w
-    x_num = x_unit - 5.0 - num_w
-    x_name = PAD + 16.0
-    name_w = x_num - x_name - 4.0
-
-    def metric_row(dot_color, name, live, avg):
-        nonlocal y
-        dot_size = 9.0
-        dot = DotView.alloc().initWithColor_(dot_color)
-        dot.setFrame_(NSMakeRect(PAD + 1, y + (ROW_H - dot_size) / 2.0,
-                                 dot_size, dot_size))
-        view.addSubview_(dot)
-
-        def label(text, x, w, font, color, right=False):
-            lv = LabelView.alloc().initWithText_font_color_right_(
-                text, font, color, right
-            )
-            lv.setFrame_(NSMakeRect(x, y, w, ROW_H))
-            view.addSubview_(lv)
-
-        label(name, x_name, name_w, name_font, NSColor.labelColor())
-        label(format_tps(live), x_num, num_w, val_font,
-              NSColor.labelColor(), right=True)
-        label("tk/s", x_unit, unit_w, val_font,
-              NSColor.secondaryLabelColor())
-        avg_text = f"(avg {format_tps(avg)})" if avg else ""
-        label(avg_text, x_avg, avg_w, val_font, NSColor.secondaryLabelColor())
-        y += ROW_H
-
-    metric_row(NSColor.systemBlueColor(), "Prefill", rates.prefill_live, rates.prefill_avg)
-    metric_row(NSColor.systemGreenColor(), "Decode", rates.decode_live, rates.decode_avg)
-
-    def graph_section(label_text, color, values):
-        nonlocal y
-        y += 4
-        _add_text(view, label_text, PAD, y, WIDTH - 2 * PAD, size=10.0,
-                  color=NSColor.secondaryLabelColor())
-        y += LABEL_H
-        graph = SparklineView.alloc().initWithFrame_(
-            NSMakeRect(PAD, y, WIDTH - 2 * PAD, GRAPH_H)
+    def direct_label(text, x, y, w, h, font, color, right=False):
+        label = LabelView.alloc().initWithText_font_color_right_(
+            text, font, color, right
         )
-        graph.setColor_(color)
-        view.addSubview_(graph)
-        graph.setValues_(list(values))
-        y += GRAPH_H + 4
+        label.setFrame_(NSMakeRect(x, y, w, h))
+        view.addSubview_(label)
+        return label
 
-    graph_section(
-        "PREFILL tok/s", NSColor.systemBlueColor(), tracker.prefill_history
-    )
-    graph_section(
-        "DECODE tok/s", NSColor.systemGreenColor(), tracker.decode_history
-    )
+    for index, name in enumerate(PROVIDER_ORDER):
+        state = states.get(name)
+        if state is None:
+            state = ProviderSnapshot.unknown(name)
+        tracker = trackers.get(name) if trackers is not None else None
+        x = PAD + index * (col_w + PROVIDER_GAP)
+        color = provider_nscolor(name)
+
+        direct_label(
+            PROVIDER_LABELS[name], x, header_y, col_w, LABEL_H, name_font, color,
+        )
+        direct_label(
+            _provider_status_text(state), x, status_y, col_w, LABEL_H,
+            status_font, NSColor.secondaryLabelColor(),
+        )
+
+        for row_y, metric, live in (
+            (row_p_y, "P", state.prefill_live),
+            (row_t_y, "T", state.decode_live),
+        ):
+            dot = DotView.alloc().initWithColor_(color)
+            dot.setFrame_(
+                NSMakeRect(x + 1, row_y + (ROW_H - 9.0) / 2.0, 9.0, 9.0)
+            )
+            view.addSubview_(dot)
+            direct_label(metric, x + 14, row_y, 14, ROW_H, row_font, color)
+            direct_label(
+                format_tps_unit(live), x + 30, row_y, col_w - 30, ROW_H,
+                value_font, NSColor.labelColor(), right=True,
+            )
+
+        direct_label(
+            "P tok/s", x, graph_p_label_y, col_w, LABEL_H,
+            status_font, NSColor.secondaryLabelColor(),
+        )
+        graph_p = SparklineView.alloc().initWithFrame_(
+            NSMakeRect(x, graph_p_y, col_w, 24.0)
+        )
+        graph_p.setColor_(color)
+        view.addSubview_(graph_p)
+        graph_p.setValues_(list(tracker.prefill_history) if tracker else [])
+
+        direct_label(
+            "T tok/s", x, graph_t_label_y, col_w, LABEL_H,
+            status_font, NSColor.secondaryLabelColor(),
+        )
+        graph_t = SparklineView.alloc().initWithFrame_(
+            NSMakeRect(x, graph_t_y, col_w, 24.0)
+        )
+        graph_t.setColor_(color)
+        view.addSubview_(graph_t)
+        graph_t.setValues_(list(tracker.decode_history) if tracker else [])

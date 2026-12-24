@@ -1,30 +1,29 @@
 # splash-widget
 
-A minimal macOS menu-bar widget showing **live prefill and decode throughput
-(tokens/sec)** for the [Splash](https://github.com/incoai/splash) inference
-engine — in the style of oMLX's menu-bar readout.
+A macOS menu-bar observer for **Splash, oMLX, and Strata** live prefill/decode
+throughput (tokens/sec), in the style of oMLX's menu-bar readout.
 
 ```
-┌──────────────┐
-│ P: 1618tk/s  │   ← fixed-width, two-line menu-bar glyph
-│ T:  131tk/s  │      (bold numbers, dark/light adaptive)
-└──────────────┘
+┌──────────────────────────────────────────────┐
+│ SP* P: 1,618tk/s  OM  P: 512tk/s  ST- P: –  │
+│ SP* T:  131tk/s  OM  T:  43tk/s   ST- T: –  │
+└──────────────────────────────────────────────┘
 ```
 
-- **Left-click** — stats panel: live + session-average prefill/decode in
-  aligned columns, active sparklines (last minute), translucent rounded
-  panel with a fade/slide animation. Closes on outside click.
-- **Right-click** — menu: server, refresh interval (0.5–3 s), port override,
-  quit.
-- Pure **observer**: it only reads Splash's public `GET /status` endpoint and
-  never starts, stops, or configures the server.
+- **Click** — rumps status-item menu with **Stats…**, **Config…**, and **Quit**.
+- **Stats…** — animated translucent panel with per-provider online/busy
+  status, P/T rows, dots, and independent sparklines, anchored below the
+  menu-bar icon.
+- **Config…** — opens `~/Library/Application Support/splash-widget/config.env`
+  in TextEdit; saved changes are reloaded automatically.
+- **Pure observer:** it only performs read-only HTTP requests and never starts,
+  stops, restarts, or configures a provider server.
 
 ## Requirements
 
-- macOS (Apple Silicon recommended — that's what Splash targets)
-- A running [Splash](https://github.com/incoai/splash) server
-  (`brew install incoai/tap/splash`, then `splash serve --model …`)
+- macOS (Apple Silicon recommended)
 - Python 3.12+
+- Running providers you want to observe; each URL is configurable.
 
 ## Install & run
 
@@ -35,44 +34,76 @@ python3.12 -m venv .venv
 .venv/bin/python -m splash_widget        # or: .venv/bin/splash-widget
 ```
 
-The widget auto-discovers your Splash server from
-`~/Library/Application Support/Splash/runtime/serve-*.json` (probing each
-candidate port, since stale records are common after crashes), falling back
-to port 8002. Override the port from the right-click menu.
+Splash auto-discovers live runtime records and falls back to port `8002`.
+oMLX defaults to `127.0.0.1:8000`; Strata defaults to `127.0.0.1:8080`.
+Override any provider through **Config…** or the environment variables below.
 
-Run it in the background:
+Run in the background:
 
 ```bash
 nohup .venv/bin/python -m splash_widget > /tmp/splash-widget.log 2>&1 &
 ```
 
-Launch-at-login and a self-contained `.app` bundle are planned (see
-`PLAN.md`, milestone M4).
+## Configuration and secrets
+
+Environment URL overrides are also supported:
+
+```bash
+export SPLASH_WIDGET_SPLASH_URL=http://127.0.0.1:8002
+export SPLASH_WIDGET_OMLX_URL=http://127.0.0.1:8000
+export SPLASH_WIDGET_STRATA_URL=http://127.0.0.1:8080
+```
+
+Edit `~/Library/Application Support/splash-widget/config.env` to change provider
+URLs, API keys, or the refresh interval. Use one key variable per provider:
+
+```env
+# SPLASH_WIDGET_SPLASH_API_KEY=
+# SPLASH_WIDGET_OMLX_API_KEY=
+# SPLASH_WIDGET_STRATA_API_KEY=
+```
+
+Uncomment the appropriate line(s) and enter values directly in that file, or
+use `${ENV_VAR_NAME}` references. The widget never logs key values or writes
+them to defaults, menu titles, or URLs. A kqueue filesystem watcher signals
+the UI drain when the file changes; **Config…** also forces an immediate
+reload. If kqueue is unavailable, the previous 0.15 s signature check remains
+as a fallback. The refresh interval can also be set with
+`SPLASH_WIDGET_REFRESH_INTERVAL` (or `SPLASH_WIDGET_INTERVAL`).
+
+For Strata, a standard server root uses `/v1/telemetry`; a configured API base
+already ending in `/v1` uses `/telemetry`. Remote plain HTTP is never used with
+an API key—use HTTPS or a local SSH tunnel for authenticated remote monitoring.
+Redirects are refused and telemetry responses are limited to 2 MiB.
 
 ## How the numbers work
 
-Splash's `/status` metrics include `*_tokens_per_second` gauges, but those are
-*lifetime averages since engine start* and lag badly. The widget computes a
-**windowed rate** by differencing the cumulative counters
-(`decode_output_tokens` / `decode_wall_ms`, etc.) between polls, so the readout
-reacts within a second. Idle shows `0`; an unreachable server shows `–`.
+- **Splash:** windowed rates from cumulative prefill/decode counter deltas;
+  lifetime gauges are not used for the live readout.
+- **oMLX:** sums nonnegative live prefill/generation speeds across all models
+  and requests; `/api/status` supplies liveness and request counts.
+- **Strata:** displays engine-reported `rates.prefill_tok_s` and
+  `rates.answer_tok_s`; these are not represented as aggregate multi-request
+  throughput.
+- Idle is `0`; unknown/unreachable is `–`; authentication failure is shown
+  separately as `auth required`.
 
 ## Development
 
 ```bash
 uv venv --python 3.12 && uv pip install -e .
-.venv/bin/python -m unittest discover tests   # 35 tests, no server needed
+.venv/bin/python -m unittest discover tests   # no external server needed
 ```
 
-`AGENTS.md` documents the architecture and — importantly — the table of
-PyObjC traps this project paid for (missing APIs, flipped-view quirks,
-main-thread rules) that constrain any refactor.
+`AGENTS.md` documents the architecture and the PyObjC traps that constrain
+rendering, timers, click targets, and panel lifecycle. Visual verification of
+menu-bar layout and colors requires the user.
 
 ## Notes
 
-- Unofficial community tool; not affiliated with inco AI.
-- The panel is a borderless `NSWindow`, not an `NSPopover` — popovers silently
-  no-op from unbundled Python processes on current macOS (see `AGENTS.md`).
+- Unofficial community tool; not affiliated with inco AI or the providers.
+- The panel is a borderless `NSWindow`, not an `NSPopover`.
+- Launch-at-login and a self-contained `.app` bundle remain planned (M4).
 
 ## License
 

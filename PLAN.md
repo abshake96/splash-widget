@@ -1,70 +1,90 @@
 # splash-widget — Plan
 
-A minimal macOS menu-bar widget showing **live prefill and decode tok/s** for the
-Splash inference engine (like oMLX's menu-bar P/T readout, but standalone).
-**Stack: Python + rumps**.
+A macOS menu-bar observer for **Splash, oMLX, and Strata** live prefill/decode
+throughput. **Stack: Python 3.12 + rumps/PyObjC**; no server control.
 
 ## Architecture
-
-Python 3.12+, rumps + PyObjC. venv in project dir, stdlib `urllib` for HTTP.
 
 ```
 splash-widget/
 ├── PLAN.md
-├── pyproject.toml             # rumps dependency
+├── pyproject.toml
 ├── splash_widget/
-│   ├── __init__.py
-│   ├── __main__.py            # rumps.App entry: status item, menus, click→panel
-│   ├── poller.py              # background thread: GET /status every N s
-│   ├── client.py              # urllib + dataclass DTO for /status
-│   ├── rates.py               # windowed tok/s from counter deltas + ring buffer
-│   ├── discovery.py           # find server port from runtime/serve-*.json
-│   ├── glyph.py               # title formatting ("P: 1618 / T: 131", compact k)
-│   ├── panel.py               # stats panel: borderless NSWindow + tween/anchor lifecycle
-│   └── panel_views.py         # panel views: rounded rect + sparklines (PyObjC)
+│   ├── __main__.py          # rumps app, settings menus, provider drain
+│   ├── providers.py         # provider DTOs, shared parsing/metadata, URL helpers, histories
+│   ├── provider_client.py   # read-only HTTP + Splash/oMLX/Strata adapters
+│   ├── provider_poller.py   # independent per-provider worker/backoff
+│   ├── client.py            # Splash /status parser + active-request state
+│   ├── rates.py             # Splash windowed counter-delta rates
+│   ├── discovery.py         # Splash runtime-record port discovery
+│   ├── glyph.py             # fixed 3-column x 2-row color NSImage
+│   ├── panel.py             # borderless NSWindow + animation lifecycle
+│   └── panel_views.py       # provider columns, dots, labels, sparklines
 └── tests/
 ```
 
-### Metric pipeline
-1. Poll `GET http://127.0.0.1:PORT/status` every 1 s (menu-configurable 0.5–3 s).
-2. From `metrics` block:
-   - **Live decode tok/s**: windowed rate `(decode_output_tokens₂−₁) / Δt` between polls;
-     fall back to `current_decode_batch.tokens_per_second` when `valid`.
-   - **Live prefill tok/s**: same with `prefill_input_tokens`/`prefill_wall_ms`;
-     fallback `current_prefill_batch`.
-   - Session averages available directly (`*_tokens_per_second` gauges).
-3. RateTracker keeps a 60-sample ring buffer (≈1 min) for sparklines; rolls 0 on
-   unknown to keep timelines contiguous (oMLX lesson).
-4. Server down / fetch error → "–" (distinct from idle 0), retry with backoff;
-   single repaint on success↔failure transition.
+### Provider pipeline
 
-### Server discovery
-- Scan `~/Library/Application Support/Splash/runtime/serve-*.json` for candidate
-  ports, then **probe each port's `/status`** — records go stale when a server
-  crashes, so `phase` alone is not trusted. Newest record first.
-- Fallback: configured port (default 8002), stored in `NSUserDefaults`.
+1. Each provider has its own configuration, adapter, worker thread, snapshot,
+   and 60-sample history. A slow remote provider cannot block the others.
+2. Splash retains counter-delta live rates; lifetime-average gauges are not
+   used for the display. `active_requests` determines busy state.
+3. oMLX polls `/api/status` and `/admin/api/activity`; live rates are summed
+   across models/requests, with optional admin login/cookie retry.
+4. Strata 0.2.41+ polls schema-v1 `/v1/telemetry`; `rates.prefill_tok_s` and
+   `rates.answer_tok_s` are reported rates, not invented aggregate throughput.
+   `work.active` and slot states determine busy state.
+5. Worker results are queued newest-per-provider and drained on the main run
+   loop. Repaint is signature-gated, including online/busy/auth state.
 
-### UI (as built — see AGENTS.md for the current architecture)
-- **Menu-bar glyph**: fixed-size two-line NSImage `P: 737tk/s` / `T: 172tk/s`
-  (bold numbers, template image), "–" when server unreachable.
-- **Click → stats panel** (borderless NSWindow; NSPopover no-ops here): live +
-  avg prefill/decode in aligned columns, two `NSBezierPath` sparklines
-  (60 samples), animated open/close, closes on outside click.
-- **Menu** (right-click): server, refresh interval, port override, quit.
+### UI
+
+- **Menu bar:** fixed-size, non-template color image with three compact provider
+  columns (`SP`, `OM`, `ST`) and two rows (`P:`, `T:`). Menu-bar values omit
+  units for width; the panel retains `tk/s`. Large values compact to `k`/`M`/`B`
+  or scientific notation. State markers are `*` busy, `?` busy unknown,
+  `-` offline, `!` auth required.
+- **Click:** rumps status-item menu with **Stats…**, **Config…**, and **Quit**.
+- **Config…:** opens `~/Library/Application Support/splash-widget/config.env`
+  in TextEdit; saved changes reload automatically.
+- **Stats…:** animated translucent panel with per-provider status, P/T rows,
+  dots, and independent sparklines. The borderless `NSWindow` approach is
+  retained because `NSPopover` is unreliable here.
+
+### Settings and transport
+
+- URLs persist in `NSUserDefaults`; optional environment overrides are
+  `SPLASH_WIDGET_SPLASH_URL`, `SPLASH_WIDGET_OMLX_URL`, and
+  `SPLASH_WIDGET_STRATA_URL`.
+- API keys come from environment references or the user-managed private
+  `config.env` file; they are never logged or written to defaults, menu titles,
+  or URLs. Refresh can also be set with `SPLASH_WIDGET_REFRESH_INTERVAL`.
+- Strata standard roots append `/v1/telemetry`; a base already ending in
+  `/v1` appends only `/telemetry`. Redirects are refused and JSON responses
+  are bounded to 2 MiB.
+- Remote plain HTTP is never used with an API key. Use HTTPS or a local SSH
+  tunnel when credentials are required.
 
 ## Milestones
-- **M0 — Scaffold**: venv, package, rumps app with static title. [done]
-- **M1 — Metrics live**: poller + client + rates; real P/T numbers on the menu bar.
-  **oMLX-parity milestone.** [done]
-- **M2 — Robustness**: nil-vs-zero, backoff, server discovery, formatting polish. [done]
-- **M3 — Panel**: click-to-expand with sparklines (NSWindow panel, oMLX styling,
-  animation, live sync). [done]
-- **M4 — Ship**: PyInstaller `.app` bundle (`LSUIElement`), optional launch-at-login. [not started]
+
+- **M0 — Scaffold**: venv, package, rumps app. [done]
+- **M1 — Splash metrics live**: poller, client, counter-delta rates. [done]
+- **M2 — Robustness**: nil-vs-zero, backoff, discovery, formatting. [done]
+- **M3 — Panel**: click-to-expand stats and sparklines. [done]
+- **M5 — Multi-provider**: adapters, independent polling, settings, 3×2 color
+  glyph and provider panel. [implemented; user visual verification pending]
+- **M4 — Ship**: PyInstaller `.app` bundle and optional launch-at-login.
+  [not started]
 
 ## Decisions (locked)
-- Stack: Python + rumps. Display: fixed-size glyph image with live windowed rates.
-- Stats panel with sparklines: done (M3), as an NSWindow (NSPopover unusable here).
-- Launch at login: menu toggle (M4).
 
-## Non-goals (v1)
-- Starting/stopping the splash server. Multi-server monitoring. Prometheus.
+- Pure observer; never start, stop, restart, or configure a provider server.
+- Online and busy are separate states; idle `0` and unknown `–` stay distinct.
+- URLs and API keys are configurable per provider.
+- No nested oMLX→Splash attribution and no provider-rate summing across engines.
+- Project name is not important for this work.
+
+## Non-goals
+
+- Starting/stopping any inference server. Prometheus ingestion. Nested
+  oMLX→Splash engine attribution. Launch-at-login/bundling until M4.

@@ -7,3 +7,4 @@ dist/
 
 # internal scout/audit notes — local only, not for the public repo
 research/
+IMPLEMENTATION_PLAN.md

@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
+from .provider_client import FetchError, request_json
+
 RUNTIME_DIR = Path.home() / "Library" / "Application Support" / "Splash" / "runtime"
 DEFAULT_PORT = 8002
 _PROBE_TIMEOUT = 0.5
@@ -19,9 +21,13 @@ def _port_from_record(path: Path) -> Optional[int]:
 
 def _is_alive(port: int) -> bool:
     """True if GET /status on this port answers (record may be stale)."""
-    from .poller import fetch_status
-
-    return fetch_status(port, timeout=_PROBE_TIMEOUT) is not None
+    try:
+        request_json(
+            f"http://127.0.0.1:{port}/status", timeout=_PROBE_TIMEOUT
+        )
+    except FetchError:
+        return False
+    return True
 
 
 def discover_ports(runtime_dir: Optional[Path] = None) -> list[int]:
