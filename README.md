@@ -10,10 +10,14 @@ throughput (tokens/sec), in the style of oMLX's menu-bar readout.
 └──────────────────────────────────────────────┘
 ```
 
-- **Click** — rumps status-item menu with **Stats…**, **Config…**, and **Quit**.
+- **Click** — rumps status-item menu with read-only **Splash**, **oMLX**, and
+  **Strata** URL rows, plus **Stats…**, **Config…**, and **Quit**. URL rows
+  refresh when the configuration file changes.
 - **Stats…** — animated translucent panel with per-provider online/busy
   status, P/T rows, dots, and independent sparklines, anchored below the
-  menu-bar icon.
+  menu-bar icon. It stays open until the drawn **X** control is clicked;
+  outside clicks and repeated Stats activation do not close it, and Stats can
+  reopen it after closing.
 - **Config…** — opens `~/Library/Application Support/splash-widget/config.env`
   in TextEdit; saved changes are reloaded automatically.
 - **Pure observer:** it only performs read-only HTTP requests and never starts,

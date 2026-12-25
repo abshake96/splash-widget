@@ -91,17 +91,59 @@ class ConfigWatcherTests(unittest.TestCase):
 
 
 class ConfigMenuTests(unittest.TestCase):
-    def test_menu_has_one_config_item_and_quit(self):
+    def test_menu_has_provider_url_rows_and_config_actions(self):
         base = rumps.App("config-menu-test", quit_button=None)
         app = object.__new__(SplashWidgetApp)
         app._menu = base._menu
-        app.provider_urls = {"splash": "http://127.0.0.1:8002"}
+        app.provider_urls = {
+            "splash": "http://127.0.0.1:8002",
+            "omlx": "http://127.0.0.1:8000",
+            "strata": "http://127.0.0.1:8080",
+        }
         app.build_menu()
         keys = set(app._menu.keys())
         self.assertIn("Config…", keys)
         self.assertIn("Quit", keys)
-        self.assertNotIn("Splash URL…", keys)
-        self.assertNotIn("oMLX key…", keys)
+        self.assertNotIn("Server", keys)
+        self.assertEqual(
+            app.menu["Splash URL"].title,
+            "Splash: http://127.0.0.1:8002",
+        )
+        self.assertEqual(
+            app.menu["oMLX URL"].title,
+            "oMLX: http://127.0.0.1:8000",
+        )
+        self.assertEqual(
+            app.menu["Strata URL"].title,
+            "Strata: http://127.0.0.1:8080",
+        )
+
+    def test_sync_server_label_updates_each_provider_url(self):
+        base = rumps.App("config-menu-reload-test", quit_button=None)
+        app = object.__new__(SplashWidgetApp)
+        app._menu = base._menu
+        app.provider_urls = {
+            "splash": "http://127.0.0.1:8002",
+            "omlx": "http://127.0.0.1:8000",
+            "strata": "http://127.0.0.1:8080",
+        }
+        app.build_menu()
+        app.provider_urls["splash"] = "http://127.0.0.1:9002"
+        app.provider_urls["omlx"] = "http://127.0.0.1:9000"
+        app.provider_urls["strata"] = "http://127.0.0.1:9080"
+        app._sync_server_label()
+        self.assertEqual(
+            app.menu["Splash URL"].title,
+            "Splash: http://127.0.0.1:9002",
+        )
+        self.assertEqual(
+            app.menu["oMLX URL"].title,
+            "oMLX: http://127.0.0.1:9000",
+        )
+        self.assertEqual(
+            app.menu["Strata URL"].title,
+            "Strata: http://127.0.0.1:9080",
+        )
 
     def test_open_config_launches_textedit_without_a_rumps_window(self):
         app = object.__new__(SplashWidgetApp)
@@ -144,6 +186,7 @@ class ConfigMenuTests(unittest.TestCase):
             "omlx", key="session-only-test"
         )
         app._save.assert_called_once_with("splashWidgetInterval", 2.0)
+        app._sync_server_label.assert_called_once_with()
 
 
 if __name__ == "__main__":

@@ -44,12 +44,15 @@ splash-widget/
   units for width; the panel retains `tk/s`. Large values compact to `k`/`M`/`B`
   or scientific notation. State markers are `*` busy, `?` busy unknown,
   `-` offline, `!` auth required.
-- **Click:** rumps status-item menu with **Stats…**, **Config…**, and **Quit**.
+- **Click:** rumps status-item menu with read-only **Splash**, **oMLX**, and
+  **Strata** URL rows, plus **Stats…**, **Config…**, and **Quit**.
 - **Config…:** opens `~/Library/Application Support/splash-widget/config.env`
   in TextEdit; saved changes reload automatically.
 - **Stats…:** animated translucent panel with per-provider status, P/T rows,
-  dots, and independent sparklines. The borderless `NSWindow` approach is
-  retained because `NSPopover` is unreliable here.
+  dots, and independent sparklines. It stays open until the drawn **X**
+  control is clicked; outside clicks and repeated Stats activation do not
+  close it, and Stats can reopen it after closing. The borderless `NSWindow`
+  approach is retained because `NSPopover` is unreliable here.
 
 ### Settings and transport
 

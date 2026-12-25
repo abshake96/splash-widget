@@ -1,8 +1,9 @@
 """Click-to-expand stats panel window (PyObjC/AppKit), oMLX-style.
 
 Owns the window lifecycle: create, anchor under the status item, tween
-open/close, and close-on-resign. The view layer (PanelView, SparklineView,
-DotView, build_provider_panel) lives in ``panel_views.py``.
+open, and close immediately through the drawn X control. The view layer
+(PanelView, SparklineView, DotView, CloseButtonView, build_provider_panel)
+lives in ``panel_views.py``.
 
 PyObjC notes learned the hard way:
 - NSPopover silently no-ops from an unbundled Python process here, so the
@@ -15,14 +16,11 @@ PyObjC notes learned the hard way:
 
 from __future__ import annotations
 
-import objc
-import time
 from AppKit import (
     NSColor,
     NSEvent,
     NSMakeRect,
 )
-from Foundation import NSObject
 
 from .panel_views import (
     PROVIDER_PANEL_HEIGHT,
@@ -42,19 +40,6 @@ def _panel_top_y(screen_top: float, visible_top: float, menu_bar_height: float,
     return min(visible_top, screen_top - menu_bar_height) - gap
 
 
-class _ResignKeyTarget(NSObject):
-    """Closes the panel when the user clicks anywhere else (transient-like)."""
-
-    def initWithController_(self, controller):
-        self = objc.super(_ResignKeyTarget, self).init()
-        if self is not None:
-            self._controller = controller
-        return self
-
-    def windowDidResignKey_(self, _notification) -> None:
-        self._controller.close()
-
-
 class StatsPanel:
     """Shows the stats panel on status-item click.
 
@@ -70,13 +55,10 @@ class StatsPanel:
         self._content = None
         # In-flight tween timers (rumps.Timer must stay referenced until done).
         self._active_tweens: list = []
-        self._resign_target = None
-        self._close_timer = None
         self._local_monitor = None
         self._global_monitor = None
         self._mouse_handler = None
         self.status_window = None
-        self._reopen_guard_until = 0.0
         # Screen x of the last click on the status button (set by the click
         # handler); the panel centers under it.
         self.anchor_x = None
@@ -103,20 +85,6 @@ class StatsPanel:
             NSMakeRect(0, 0, PROVIDER_PANEL_WIDTH, PROVIDER_PANEL_HEIGHT)
         )
         window.setContentView_(self._content)
-        # Close when the user clicks elsewhere (transient-like). Best-effort:
-        # a failure here must never stop the window from showing.
-        try:
-            from Foundation import NSNotificationCenter
-
-            self._resign_target = _ResignKeyTarget.alloc().initWithController_(self)
-            NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
-                self._resign_target,
-                "windowDidResignKey:",
-                "NSWindowDidResignKeyNotification",
-                window,
-            )
-        except Exception:
-            pass
         self._window = window
         self._install_click_monitors()
 
@@ -127,6 +95,7 @@ class StatsPanel:
         self._install_click_monitors()
 
     def _install_click_monitors(self) -> None:
+        """Install non-intercepting monitors used only for anchor tracking."""
         if self._local_monitor is not None or self._global_monitor is not None:
             return
         from AppKit import NSLeftMouseDownMask
@@ -143,7 +112,7 @@ class StatsPanel:
                 NSLeftMouseDownMask, handle
             )
         except Exception:
-            # The resign observer remains as a best-effort fallback.
+            # Anchor tracking is best-effort; the panel stays open until X.
             pass
 
     @staticmethod
@@ -162,45 +131,20 @@ class StatsPanel:
     def _mouse_location():
         return NSEvent.mouseLocation()
 
-    def _handle_mouse_down(self, event):
-        """Close on outside mouse-down without swallowing the event.
+    @staticmethod
+    def _activate_app():
+        from AppKit import NSApp
 
-        Status-item clicks are recorded for anchoring and left to their normal
-        AppKit actions. Panel and other outside clicks retain close behavior.
-        """
+        NSApp.activateIgnoringOtherApps_(True)
+
+    def _handle_mouse_down(self, event):
+        """Record status-item clicks for anchoring; never close or swallow."""
         if self._same_window(event, self.status_window):
             try:
                 self.anchor_x = self._mouse_location().x
             except Exception:
                 pass
-            return event
-        if not self.is_visible():
-            return event
-        if self._same_window(event, self._window):
-            return event
-
-        try:
-            point = NSEvent.mouseLocation()
-            frame = self._window.frame()
-            inside = (
-                frame.origin.x <= point.x <= frame.origin.x + frame.size.width
-                and frame.origin.y <= point.y <= frame.origin.y + frame.size.height
-            )
-            if inside:
-                return event
-        except Exception:
-            pass
-        self._reopen_guard_until = time.monotonic() + 0.35
-        self.close()
         return event
-
-    def consume_reopen_guard(self) -> bool:
-        """Consume a monitor-close guard before the icon action reopens."""
-        if time.monotonic() < self._reopen_guard_until:
-            self._reopen_guard_until = 0.0
-            return True
-        self._reopen_guard_until = 0.0
-        return False
 
     def is_visible(self) -> bool:
         return self._window is not None and self._window.isVisible()
@@ -208,23 +152,22 @@ class StatsPanel:
     def refresh_providers(self, states, trackers) -> None:
         """Keep the provider panel in sync with the menu-bar glyph."""
         if self.is_visible():
-            build_provider_panel(self._content, states, trackers)
+            build_provider_panel(
+                self._content, states, trackers, close_controller=self
+            )
 
     def toggle(self, *, provider_states, provider_trackers) -> None:
         self._ensure_window()
         build_provider_panel(
-            self._content, provider_states, provider_trackers
+            self._content, provider_states, provider_trackers,
+            close_controller=self,
         )
 
         window = self._window
         if window.isVisible():
-            self._animate_close()
             return
 
-        self._cancel_close_timer()
-        from AppKit import NSApp
-
-        NSApp.activateIgnoringOtherApps_(True)
+        self._activate_app()
         x, y = self._anchor_origin()
 
         # Pop-in: start transparent, a few points above the final spot, then
@@ -307,34 +250,6 @@ class StatsPanel:
         self._active_tweens.append(timer)
         timer.start()
 
-    def _cancel_close_timer(self) -> None:
-        if self._close_timer is not None:
-            self._close_timer.stop()
-            self._close_timer = None
-
-    def _animate_close(self) -> None:
-        """Fade + lift out, then order the window off screen on the run loop."""
-        window = self._window
-        if window is None or not window.isVisible():
-            return
-        self._cancel_close_timer()
-        origin = window.frame().origin
-        self._tween(window, from_origin=(origin.x, origin.y),
-                    to_origin=(origin.x, origin.y + 8),
-                    from_alpha=window.alphaValue(), to_alpha=0.0)
-
-        def finish_close(_timer):
-            self._close_timer = None
-            if window.isVisible():
-                window.orderOut_(None)
-
-        import rumps
-
-        timer = rumps.Timer(finish_close, 0.14)
-        self._close_timer = timer
-        timer.start()
-
     def close(self) -> None:
-        self._cancel_close_timer()
         if self._window is not None and self._window.isVisible():
             self._window.orderOut_(None)

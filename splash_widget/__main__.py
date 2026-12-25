@@ -31,6 +31,7 @@ from .panel import StatsPanel
 from .provider_client import OMLXAdapter, SplashAdapter, StrataAdapter
 from .provider_poller import ProviderPoller
 from .providers import (
+    PROVIDER_LABELS,
     PROVIDER_ORDER,
     ProviderConfig,
     ProviderSnapshot,
@@ -47,6 +48,11 @@ _URL_DEFAULTS_KEYS = {
     "splash": "splashWidgetSplashURL",
     "omlx": "splashWidgetOMLXURL",
     "strata": "splashWidgetStrataURL",
+}
+_URL_MENU_KEYS = {
+    "splash": "Splash URL",
+    "omlx": "oMLX URL",
+    "strata": "Strata URL",
 }
 _URL_ENV = {
     "splash": "SPLASH_WIDGET_SPLASH_URL",
@@ -257,7 +263,9 @@ class SplashWidgetApp(rumps.App):
 
     def build_menu(self) -> None:
         self.menu = [
-            rumps.MenuItem("Server", callback=self._noop),
+            rumps.MenuItem(_URL_MENU_KEYS["splash"], callback=self._noop),
+            rumps.MenuItem(_URL_MENU_KEYS["omlx"], callback=self._noop),
+            rumps.MenuItem(_URL_MENU_KEYS["strata"], callback=self._noop),
             None,
             rumps.MenuItem("Stats…", callback=self._show_stats),
             rumps.MenuItem("Config…", callback=self._open_config),
@@ -360,7 +368,10 @@ class SplashWidgetApp(rumps.App):
         pass
 
     def _sync_server_label(self) -> None:
-        self.menu["Server"].title = f"Splash: {self.provider_urls['splash']}"
+        for name in PROVIDER_ORDER:
+            self.menu[_URL_MENU_KEYS[name]].title = (
+                f"{PROVIDER_LABELS[name]}: {self.provider_urls[name]}"
+            )
 
     def _quit(self, _sender) -> None:
         self.panel.close()
@@ -435,10 +446,6 @@ class SplashWidgetApp(rumps.App):
         self._toggle_panel()
 
     def _toggle_panel(self) -> None:
-        if self.panel.consume_reopen_guard():
-            # The mouse-down monitor already closed this panel for the same
-            # click; do not let the icon action immediately reopen it.
-            return
         self.panel.toggle(
             provider_states=self.provider_states,
             provider_trackers=self.provider_trackers,

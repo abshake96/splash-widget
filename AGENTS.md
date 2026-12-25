@@ -17,11 +17,14 @@ never starts, stops, or controls a server.
     `P:`/`T:` rows, values without units in the menu bar, bold values,
     non-template image — width never jitters). `*` busy, `?` busy unknown,
     `-` offline, `!` auth required.
-  - **Click:** rumps status-item menu with **Stats…**, **Config…**, and **Quit**.
+  - **Click:** rumps status-item menu with read-only **Splash**, **oMLX**, and
+    **Strata** URL rows, plus **Stats…**, **Config…**, and **Quit**. The URL
+    rows refresh when the configuration file changes.
   - **Stats…:** animated stats panel (borderless `NSWindow`, oMLX-style:
     translucent rounded rect, per-provider status, dot+label rows with aligned
-    value columns, independent sparklines). Closes on outside click or second
-    activation.
+    value columns, independent sparklines). Stays open until the drawn X
+    control is clicked; outside clicks and repeated Stats activation do not
+    close it, and Stats can reopen it after closing.
   - **Config…:** opens `~/Library/Application Support/splash-widget/config.env`
     in TextEdit; saved changes reload automatically.
 - Splash's own desktop app lacks a prefill/decode readout, which is why this
@@ -127,8 +130,8 @@ app drain transitions — **no GUI or external server needed**.
 All tests must pass before committing. Add/update tests when changing
 `rates.py`, `client.py`, or `glyph.py`. The PyObjC AppKit integration (`panel.py`, `panel_views.py`, timer/click
 wiring in `__main__.py`) still needs visual verification; the pure settings
-validation (`valid_port`/`valid_interval`) and anchor handler are covered by
-`tests/test_panel_lifecycle.py`.
+validation (`valid_port`/`valid_interval`), anchor handling, and close lifecycle
+are covered by `tests/test_panel_lifecycle.py`.
 
 ## Code Style
 

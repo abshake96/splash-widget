@@ -1,8 +1,8 @@
 """PyObjC/AppKit views for the multi-provider stats panel.
 
 Pure view layer: a translucent rounded panel (PanelView), dot+label metric
-rows and independent sparklines. The window/tween/anchor lifecycle lives in
-``panel.py`` (StatsPanel).
+rows and independent sparklines. A drawn X close control lives in the same
+view layer; the window/tween/anchor lifecycle lives in ``panel.py`` (StatsPanel).
 
 PyObjC notes learned the hard way:
 - Every argument-taking method on an NSView subclass becomes an ObjC selector,
@@ -33,6 +33,8 @@ PAD = 14.0
 PROVIDER_PANEL_WIDTH = 380.0
 PROVIDER_PANEL_HEIGHT = 224.0
 PROVIDER_GAP = 8.0
+CLOSE_BUTTON_SIZE = 24.0
+CLOSE_BUTTON_GAP = 8.0
 
 
 class SparklineView(NSView):
@@ -224,7 +226,60 @@ def _provider_status_text(state) -> str:
     return "online · busy ?"
 
 
-def build_provider_panel(view, states, trackers) -> None:
+class CloseButtonView(NSView):
+    """Drawn X control; mouse-down closes through the panel controller."""
+
+    def initWithController_(self, controller):
+        self = objc.super(CloseButtonView, self).init()
+        if self is not None:
+            self._controller = controller
+        return self
+
+    def acceptsFirstResponder(self):
+        return True
+
+    def mouseDown_(self, _event) -> None:
+        self._controller.close()
+
+    def drawRect_(self, _rect):
+        b = self.bounds()
+        background = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+            ((0.0, 0.0), (b.size.width, b.size.height)), 6.0, 6.0
+        )
+        NSColor.secondaryLabelColor().colorWithAlphaComponent_(0.18).set()
+        background.fill()
+        NSColor.separatorColor().set()
+        background.stroke()
+
+        inset = 6.0
+        x_path = NSBezierPath.bezierPath()
+        x_path.setLineWidth_(2.0)
+        x_path.moveToPoint_((inset, inset))
+        x_path.lineToPoint_((b.size.width - inset, b.size.height - inset))
+        x_path.moveToPoint_((b.size.width - inset, inset))
+        x_path.lineToPoint_((inset, b.size.height - inset))
+        NSColor.labelColor().set()
+        x_path.stroke()
+
+
+def _add_close_button(view, controller):
+    """Add the drawn X control to the panel."""
+    if controller is None:
+        return None
+    button = CloseButtonView.alloc().initWithController_(controller)
+    button.setFrame_(
+        NSMakeRect(
+            PROVIDER_PANEL_WIDTH - PAD - CLOSE_BUTTON_SIZE,
+            PAD,
+            CLOSE_BUTTON_SIZE,
+            CLOSE_BUTTON_SIZE,
+        )
+    )
+    view.addSubview_(button)
+    return button
+
+
+def build_provider_panel(view, states, trackers, close_controller=None) -> None:
     """Build three compact provider columns with independent histories.
 
     Direct LabelView drawing avoids NSTextField insets/truncation; per-column
@@ -235,11 +290,13 @@ def build_provider_panel(view, states, trackers) -> None:
     for sub in list(view.subviews()):
         sub.removeFromSuperview()
 
-    # Global header.
+    # Global header, leaving room for the explicit close button.
     _add_text(
-        view, "PROVIDERS", PAD, PAD, PROVIDER_PANEL_WIDTH - 2 * PAD,
+        view, "PROVIDERS", PAD, PAD,
+        PROVIDER_PANEL_WIDTH - 2 * PAD - CLOSE_BUTTON_SIZE - CLOSE_BUTTON_GAP,
         size=11.0, bold=True, color=NSColor.labelColor(),
     )
+    _add_close_button(view, close_controller)
     header_y = PAD + ROW_H + 4
     status_y = header_y + LABEL_H + 2
     row_p_y = status_y + LABEL_H + 4
