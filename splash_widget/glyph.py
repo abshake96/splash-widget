@@ -78,6 +78,16 @@ PROVIDER_GLYPH_PAD_X = 1.0
 PROVIDER_GLYPH_FONT_SIZE = 8.5
 PROVIDER_GLYPH_H = GLYPH_LINE_H * 2.0
 
+# The display contract is at most four prefill digits and three decode
+# digits. Derive the probes through format_tps() so thousands separators and
+# other formatting remain part of the fixed-width layout.
+GLYPH_PREFILL_DIGITS = 4
+GLYPH_DECODE_DIGITS = 3
+GLYPH_VALUE_PROBES = (
+    format_tps(10 ** GLYPH_PREFILL_DIGITS - 1),
+    format_tps(10 ** GLYPH_DECODE_DIGITS - 1),
+)
+
 
 def _provider_state(states, name: str) -> ProviderSnapshot:
     state = states.get(name)
@@ -144,8 +154,9 @@ def render_provider_glyph(states):
     """Rasterize a fixed-size, non-template 3-column x 2-row color image.
 
     Template mode would discard the provider colors.  Width is measured from
-    the worst-case compact value, so normal digit changes cannot change the
-    status-item width.  Label/value drawing remains inside each fixed cell.
+    the worst-case compact values for the supported digit ranges, so normal
+    digit changes cannot change the status-item width.  Label/value drawing
+    remains inside each fixed cell.
     """
     from AppKit import (
         NSBezierPath,
@@ -162,20 +173,26 @@ def render_provider_glyph(states):
     label_attrs = _text_attrs(label_font, label_color)
     value_attrs = _text_attrs(value_font, label_color)
 
-    # Measure the largest compact value (including the unit) and the labels.
     abbr_probe = NSAttributedString.alloc().initWithString_attributes_(
         "SP! ", _text_attrs(label_font, NSColor.systemBlueColor())
     )
     metric_probe = NSAttributedString.alloc().initWithString_attributes_(
         "P:", label_attrs
     )
-    value_probe = NSAttributedString.alloc().initWithString_attributes_(
-        "1000.0k", value_attrs
-    )
+    # Use the supported numeric limits rather than a large compact-unit
+    # example. The larger of the P/T probes is shared by both rows, keeping
+    # value positions aligned without reserving decode's unused width twice.
+    value_probes = [
+        NSAttributedString.alloc().initWithString_attributes_(
+            text, value_attrs
+        )
+        for text in GLYPH_VALUE_PROBES
+    ]
+    value_width = max(probe.size().width for probe in value_probes)
     col_w = (
         abbr_probe.size().width
         + metric_probe.size().width
-        + value_probe.size().width
+        + value_width
         + 2 * PROVIDER_GLYPH_PAD_X
     )
     glyph_w = 3 * col_w + 2 * GLYPH_GAP + 2 * GLYPH_OUTER_PAD

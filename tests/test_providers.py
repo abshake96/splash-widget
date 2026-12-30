@@ -5,6 +5,7 @@ from unittest import mock
 
 from splash_widget.client import parse_status
 from splash_widget.glyph import (
+    GLYPH_VALUE_PROBES,
     provider_glyph_compact_text,
     provider_glyph_marker,
     provider_glyph_signature,
@@ -337,6 +338,11 @@ class ProviderHistoryTests(unittest.TestCase):
 
 
 class ProviderGlyphPureTests(unittest.TestCase):
+    def test_value_probes_use_supported_digit_limits(self):
+        # Four prefill digits include the thousands separator; decode is
+        # capped at three digits. The renderer shares the larger fixed cell.
+        self.assertEqual(GLYPH_VALUE_PROBES, ("9,999", "999"))
+
     def test_text_order_and_unknown_values(self):
         states = {
             "splash": ProviderSnapshot("splash", online=True, prefill_live=1618, decode_live=131),
