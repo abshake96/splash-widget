@@ -15,8 +15,10 @@ never starts, stops, or controls a server.
 - **Interaction model:**
   - **Menu bar:** fixed-size 3-column × 2-row compact color glyph (`SP`/`OM`/`ST`,
     `P:`/`T:` rows, values without units in the menu bar, bold values,
-    non-template image — width never jitters). `*` busy, `?` busy unknown,
-    `-` offline, `!` auth required.
+    non-template image — width never jitters). Fixed value cells use the
+    supported maxima of 4 prefill digits and 3 decode digits (`"9,999"` and
+    `"999"` probes); the larger P/T cell is shared to preserve alignment.
+    `*` busy, `?` busy unknown, `-` offline, `!` auth required.
   - **Click:** rumps status-item menu with read-only **Splash**, **oMLX**, and
     **Strata** URL rows, plus **Stats…**, **Config…**, and **Quit**. The URL
     rows refresh when the configuration file changes.
@@ -48,6 +50,7 @@ splash_widget/
 tests/
 ├── test_metrics.py     # unit tests for client/rates/glyph (no GUI, no server)
 ├── test_config.py      # config parsing/reload/settings tests
+├── test_discovery.py   # port-record parsing and live-probe tests
 ├── test_settings.py    # unit tests for NSUserDefaults value validation (pure)
 ├── test_providers.py   # provider parsers/URLs/histories/glyph pure logic
 ├── test_provider_poller.py # independent worker/thread tests
@@ -150,7 +153,7 @@ docs in ways that cost hours. Known-bad APIs and their workarounds:
 | Trap | Workaround |
 |---|---|
 | `NSPopover.showRelativeToRect_` silently no-ops (unbundled process); no `initWithContentViewController_behavior_`, no `contentView` | Use a borderless transparent `NSWindow` (`panel.py`) |
-| ObjC actions on a plain Python target are **silently dropped** | Action targets must subclass `NSObject` |
+| Plain Python ObjC action targets were silently dropped in the earlier native-button approach | Current panel close uses `CloseButtonView.mouseDown_` → `StatsPanel.close()`; do not reintroduce that target/action path |
 | `drawRect_`'s `rect` is the dirty region in the **parent's** coords | Always draw within `self.bounds()` |
 | A Python exception inside `drawRect_` becomes an ObjC exception during CATransaction flush → SIGTRAP crash | Guard/verify drawing code; crash reports show `NSApplication _crashOnException_` |
 | `NSTextFieldCell` alignment depends on parent flip: **top-aligned in flipped views**, bottom-aligned otherwise | Dot/label alignment computed from font metrics for the flipped case (`ascender − capHeight/2` below frame top) |
@@ -189,7 +192,7 @@ docs in ways that cost hours. Known-bad APIs and their workarounds:
 ## Build and Deployment (planned — M4, not implemented)
 
 Target: PyInstaller `.app` bundle with `LSUIElement` + optional launch-at-login
-(`SMAppService`). See `PLAN.md`. M0–M3 are done; **M4 not started** — do not
+(`SMAppService`). See `PLAN.md`. M0–M3 and M5 are implemented; **M4 not started** — do not
 document `pyinstaller` commands until the bundle actually builds.
 
 ## Pull Request / Commit Guidelines
